@@ -17,7 +17,8 @@ defmodule OctoFetch.HTTP do
   @max_header_size 65_536
 
   @doc """
-  Performs a GET request against the provided HTTPS URL and returns the response body.
+  Performs a GET request and returns the response body. Meant for small responses such as
+  checksum files: artifacts are streamed to disk with `download/3` instead.
 
   Supported `opts`:
 
@@ -26,6 +27,26 @@ defmodule OctoFetch.HTTP do
   """
   @spec get(url :: String.t(), opts :: Keyword.t()) :: {:ok, binary()} | {:error, String.t()}
   def get(url, opts \\ []) do
+    case request(url, opts, body_format: :binary) do
+      {:ok, {{_, 200, _}, _headers, body}} -> {:ok, body}
+      other -> request_error(url, other)
+    end
+  end
+
+  @doc """
+  Performs a GET request and streams the response body to `path`, so that the response is never
+  held in memory. `path` must not exist yet. Supports the same `opts` as `get/2`.
+  """
+  @spec download(url :: String.t(), path :: Path.t(), opts :: Keyword.t()) :: :ok | {:error, String.t()}
+  def download(url, path, opts \\ []) do
+    # :httpc only accepts the path to stream to as a charlist
+    case request(url, opts, stream: String.to_charlist(path)) do
+      {:ok, :saved_to_file} -> :ok
+      other -> request_error(url, other)
+    end
+  end
+
+  defp request(url, opts, options) do
     {:ok, _} = Application.ensure_all_started(:inets)
     {:ok, _} = Application.ensure_all_started(:ssl)
 
@@ -39,35 +60,39 @@ defmodule OctoFetch.HTTP do
         ssl: ssl_options()
       ] ++ proxy_auth_options(System.get_env(), url)
 
-    options = [body_format: :binary]
-
-    case request(url, http_options, options) do
-      {:ok, {{_, 200, _}, _headers, body}} ->
-        {:ok, body}
-
-      {:ok, {{_, status, _}, _headers, _body}} ->
-        {:error, "Failed to download #{redact_url(url)}: HTTP status #{status}"}
-
-      {:error, reason} ->
-        {:error, "Failed to download #{redact_url(url)}: #{inspect(reason)}"}
-    end
-  end
-
-  # Recent httpc versions reject responses with more than 10 KB of headers (OTP 27.3.4.17+,
-  # 28.5.0.6+ and 29.0.6+, plus Linux distribution builds that backported the fix), and GitHub's
-  # release redirects can exceed that. Those versions accept a :max_header_size request option to
-  # raise the limit, but older versions have no limit and log "Invalid option ... ignored" for it.
-  # The OTP/inets version can't be used to tell them apart since distributions backport the limit
-  # without changing it, so the higher limit is only requested once httpc has reported that it
-  # enforces one.
-  defp request(url, http_options, options) do
     case :httpc.request(:get, {url, []}, http_options, options, @httpc_profile) do
+      # Recent httpc versions reject responses with more than 10 KB of headers (OTP 27.3.4.17+,
+      # 28.5.0.6+ and 29.0.6+, plus Linux distribution builds that backported the fix), and
+      # GitHub's release redirects can exceed that. Those versions accept a :max_header_size
+      # request option to raise the limit, but older versions have no limit and log "Invalid
+      # option ... ignored" for it. The OTP/inets version can't be used to tell them apart since
+      # distributions backport the limit without changing it, so the higher limit is only
+      # requested once httpc has reported that it enforces one.
       {:error, {:header_too_long, _limit}} ->
+        discard_partial_download(options)
         :httpc.request(:get, {url, []}, http_options, [{:max_header_size, @max_header_size} | options], @httpc_profile)
 
       result ->
         result
     end
+  end
+
+  # httpc appends to the file it streams to, so a retry must not find an earlier partial body
+  defp discard_partial_download(options) do
+    case Keyword.get(options, :stream) do
+      path when is_list(path) -> _ = File.rm(path)
+      _ -> :ok
+    end
+
+    :ok
+  end
+
+  defp request_error(url, {:ok, {{_, status, _}, _headers, _body}}) do
+    {:error, "Failed to download #{redact_url(url)}: HTTP status #{status}"}
+  end
+
+  defp request_error(url, {:error, reason}) do
+    {:error, "Failed to download #{redact_url(url)}: #{inspect(reason)}"}
   end
 
   @doc false

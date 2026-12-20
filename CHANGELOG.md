@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `mix octo_fetch.checksums` task, which downloads the artifacts of a new version and prints the `:download_versions`
+  entry to pin them. With `--checksums-file` every checksum is verified against the checksums file the project
+  publishes with the release (both `sha256sum` style and name-first formats are supported).
+
+### Changed
+
+- Downloads are streamed to disk, in a private staging directory inside the output directory, instead of being held
+  in memory along with their extracted contents. Memory use no longer grows with the size of the artifact.
+- The documentation now spells out that only file contents are taken from archives: files get default permissions
+  (nothing is made executable), symbolic links and other special entries are skipped, and every regular file is
+  written. Downloaders set permissions and delete unneeded files in `post_write_hook/1`. This matches how 0.6.0
+  already behaved.
+- CI also runs the tests on Windows and on Erlang/OTP 26.
+
+### Security
+
+- Archives that contain the same name more than once are rejected, as a link and a regular file with the same name
+  could otherwise both be extracted.
+
 ## [0.6.0] - 2026-12-20
 
 ### Security

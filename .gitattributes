@@ -1,0 +1,3 @@
+# Check out text files with LF line endings on every platform (including the Windows CI runners),
+# so that tests and `mix format --check-formatted` behave the same everywhere
+* text=auto eol=lf

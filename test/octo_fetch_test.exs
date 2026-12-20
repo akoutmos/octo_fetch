@@ -133,6 +133,7 @@ defmodule OctoFetchTest do
       OctoFetch.Test.test_all_supported_downloads(Litestream.Fetcher)
     end
 
+    @tag skip: match?({:win32, _}, :os.type()) && "Litestream 0.3.9 has no Windows build"
     test "Should download the specified version on the current platform" do
       OctoFetch.Test.test_version_for_current_platform(Litestream.Fetcher, "0.3.9")
     end

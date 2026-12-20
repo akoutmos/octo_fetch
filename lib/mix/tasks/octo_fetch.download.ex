@@ -58,11 +58,7 @@ defmodule Mix.Tasks.OctoFetch.Download do
   @impl Mix.Task
   def run(args) do
     {opts, downloader_name} = parse_args!(args)
-
-    # Compile the project (and load its configuration) so that the downloader module exists
-    Mix.Task.run("app.config")
-
-    downloader = load_downloader!(downloader_name)
+    downloader = Mix.OctoFetch.load_downloader!(downloader_name)
     download_versions = Keyword.fetch!(downloader.init_opts(), :download_versions)
 
     if opts[:list] do
@@ -90,26 +86,6 @@ defmodule Mix.Tasks.OctoFetch.Download do
     end
   end
 
-  defp load_downloader!(downloader_name) do
-    downloader = Module.concat([downloader_name])
-
-    cond do
-      not match?({:module, _}, Code.ensure_loaded(downloader)) ->
-        Mix.raise("Could not find the module #{inspect(downloader)}. Check the name and that it is compiled.")
-
-      not octo_fetch_downloader?(downloader) ->
-        Mix.raise("#{inspect(downloader)} is not an OctoFetch downloader. Downloader modules call `use OctoFetch`.")
-
-      true ->
-        downloader
-    end
-  end
-
-  defp octo_fetch_downloader?(downloader) do
-    behaviours = downloader.module_info(:attributes) |> Keyword.get_values(:behaviour) |> List.flatten()
-    OctoFetch.Downloader in behaviours and function_exported?(downloader, :init_opts, 0)
-  end
-
   defp print_supported_downloads(downloader, download_versions) do
     default_version = downloader.default_version()
 
@@ -117,9 +93,9 @@ defmodule Mix.Tasks.OctoFetch.Download do
 
     download_versions
     |> Map.keys()
-    |> Enum.sort(&version_newer_or_equal?/2)
+    |> Mix.OctoFetch.sort_versions()
     |> Enum.each(fn version ->
-      platforms = download_versions |> Map.fetch!(version) |> Enum.map_join(", ", &platform_name/1)
+      platforms = download_versions |> Map.fetch!(version) |> Enum.map_join(", ", &Mix.OctoFetch.platform_name/1)
       default_marker = if version == default_version, do: " (default)", else: ""
       Mix.shell().info("  #{version}#{default_marker}: #{platforms}")
     end)
@@ -134,7 +110,7 @@ defmodule Mix.Tasks.OctoFetch.Download do
           builds
 
         :error ->
-          supported = download_versions |> Map.keys() |> Enum.sort(&version_newer_or_equal?/2) |> Enum.join(", ")
+          supported = download_versions |> Map.keys() |> Mix.OctoFetch.sort_versions() |> Enum.join(", ")
           Mix.raise("#{inspect(downloader)} does not support version #{version}. Supported versions: #{supported}")
       end
 
@@ -164,7 +140,7 @@ defmodule Mix.Tasks.OctoFetch.Download do
         {build_os, build_arch}
 
       nil ->
-        available = Enum.map_join(builds, ", ", &platform_name/1)
+        available = Enum.map_join(builds, ", ", &Mix.OctoFetch.platform_name/1)
 
         Mix.raise(
           "#{inspect(downloader)} has no #{version} download for #{os}/#{arch}. Available platforms: #{available}. " <>
@@ -200,15 +176,5 @@ defmodule Mix.Tasks.OctoFetch.Download do
 
   defp report_result!({:error, reason}, downloader, description, _output_dir) do
     Mix.raise("Failed to download #{inspect(downloader)} #{description}: #{reason}")
-  end
-
-  defp platform_name({os, arch, _sha}), do: "#{os}/#{arch}"
-
-  # Newest first for versions that parse as SemVer, falling back to plain string ordering
-  defp version_newer_or_equal?(left, right) do
-    case {Version.parse(left), Version.parse(right)} do
-      {{:ok, left_version}, {:ok, right_version}} -> Version.compare(left_version, right_version) != :lt
-      _ -> left >= right
-    end
   end
 end

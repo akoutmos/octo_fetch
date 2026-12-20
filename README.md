@@ -28,6 +28,8 @@
 - [Installation](#installation)
 - [Level Up Your Elixir Skills!](#level-up-your-elixir-skills)
 - [Setting Up OctoFetch](#setting-up-octofetch)
+- [Permissions and Unneeded Files](#permissions-and-unneeded-files)
+- [Adding a New Version](#adding-a-new-version)
 - [Downloading at Build Time](#downloading-at-build-time)
 - [Security](#security)
 - [Proxies](#proxies)
@@ -126,6 +128,41 @@ iex (1) > Litestream.Downloader.download(".")
 {:ok, ["./litestream"], []}
 ```
 
+## Permissions and Unneeded Files
+
+OctoFetch only takes file contents from archives. Downloaded files get the same permissions as any other new file
+(based on your umask), so **binaries are not executable until you make them so**, symbolic links and other special
+entries in archives are skipped, and every regular file in an archive is written, including READMEs and licenses you
+may not need. This keeps every permission a downloaded file ends up with an explicit decision in your code. Use the
+`post_write_hook/1` callback to set permissions and to clean up:
+
+```elixir
+@impl true
+def post_write_hook(file) do
+  if Path.basename(file) in ["litestream", "litestream.exe"] do
+    File.chmod!(file, 0o755)
+  else
+    File.rm!(file)
+  end
+
+  :ok
+end
+```
+
+## Adding a New Version
+
+`mix octo_fetch.checksums` downloads the artifacts of a new version and prints the entry to add to
+`:download_versions`. When the project publishes a checksums file with its releases, pass its name so that every
+checksum is verified against it:
+
+```shell
+$ mix octo_fetch.checksums Litestream.Downloader 0.5.10 --checksums-file checksums.txt
+```
+
+The platforms default to those of the downloader's default version, and `--platform linux/arm64` (which can be given
+more than once) picks them explicitly. Without `--checksums-file`, compare the printed checksums with the ones the
+project announces before pinning them.
+
 ## Downloading at Build Time
 
 Instead of downloading when your application boots, you can download the artifact while building it, for example in
@@ -164,14 +201,9 @@ HTTPS with certificate verification, the checksum is verified before anything to
 contain absolute paths or `..` entries are rejected outright. See [SECURITY.md](SECURITY.md) for the full security
 model and for how to report a vulnerability.
 
-When adding a new version, compute the checksums from artifacts you downloaded yourself and cross-check them against
-the checksums the upstream project publishes. For example:
-
-```shell
-$ curl -sSL -o litestream.tar.gz https://github.com/benbjohnson/litestream/releases/download/v0.3.9/litestream-v0.3.9-linux-amd64.tar.gz
-$ shasum -a 256 litestream.tar.gz
-806e1cca4a2a105a36f219a4c212a220569d50a8f13f45f38ebe49e6699ab99f  litestream.tar.gz
-```
+Pinned checksums are only as trustworthy as the process used to collect them, so when adding a new version check
+them against the checksums the upstream project publishes, for example with `mix octo_fetch.checksums`'s
+`--checksums-file` option (see [Adding a New Version](#adding-a-new-version)).
 
 ## Proxies
 
