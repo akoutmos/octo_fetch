@@ -28,6 +28,7 @@
 - [Installation](#installation)
 - [Level Up Your Elixir Skills!](#level-up-your-elixir-skills)
 - [Setting Up OctoFetch](#setting-up-octofetch)
+- [Downloading at Build Time](#downloading-at-build-time)
 - [Security](#security)
 - [Proxies](#proxies)
 - [Attribution](#attribution)
@@ -124,6 +125,37 @@ You would then be able to download the release artifact by doing the following:
 iex (1) > Litestream.Downloader.download(".")
 {:ok, ["./litestream"], []}
 ```
+
+## Downloading at Build Time
+
+Instead of downloading when your application boots, you can download the artifact while building it, for example in
+a Dockerfile. Your production environment then never needs to reach GitHub, and a missing build or checksum mismatch
+fails the image build rather than a deploy:
+
+```shell
+$ mix octo_fetch.download Litestream.Downloader --output priv/litestream --version 0.3.9 --os linux --arch arm64
+```
+
+The task compiles your project, runs the same checksum verification, extraction and hooks as `download/2`, and exits
+with a non-zero status on any failure. `--version`, `--os` and `--arch` default to the downloader's default version
+and the platform running the task, and `mix octo_fetch.download Litestream.Downloader --list` prints everything the
+downloader supports.
+
+Docker's `TARGETOS` and `TARGETARCH` build arguments use the same names as OctoFetch, so multi-platform builds (which
+may run on a different platform than the one they build for) download the right binary:
+
+```dockerfile
+ARG TARGETOS
+ARG TARGETARCH
+RUN mix compile
+RUN mix octo_fetch.download Litestream.Downloader --output priv/litestream --os $TARGETOS --arch $TARGETARCH
+RUN mix release
+```
+
+Downloading into your application's `priv` directory before `mix release` includes the artifact in the release. Make
+sure the downloader's `pre_download_hook/2` looks in the same place at runtime, so that it skips the download. Also
+note that OctoFetch only knows about operating systems and architectures: a Linux build linked against glibc will not
+run on musl based images such as Alpine.
 
 ## Security
 

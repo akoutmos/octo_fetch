@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mix octo_fetch.download` task for downloading an artifact for a given version and platform ahead of time, for
+  example while building a Docker image, so that applications don't need to download it at boot.
 - `:connect_timeout` and `:download_timeout` options (previously requests could hang indefinitely).
 - Support for `.tgz` archives.
 - `NO_PROXY`/`no_proxy` is honoured, and credentials in `HTTPS_PROXY`/`HTTP_PROXY` URLs are now sent to the proxy

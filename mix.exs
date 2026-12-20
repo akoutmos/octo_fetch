@@ -17,8 +17,8 @@ defmodule OctoFetch.MixProject do
       test_coverage: [tool: ExCoveralls],
       dialyzer: [
         plt_file: {:no_warn, "priv/plts/dialyzer.plt"},
-        # OctoFetch.Test uses ExUnit assertions
-        plt_add_apps: [:ex_unit]
+        # OctoFetch.Test uses ExUnit assertions and mix octo_fetch.download is a Mix task
+        plt_add_apps: [:ex_unit, :mix]
       ],
       package: package(),
       deps: deps(),
