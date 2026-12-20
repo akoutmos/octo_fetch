@@ -7,7 +7,7 @@ defmodule OctoFetch.MixProject do
     [
       app: :octo_fetch,
       version: @version,
-      elixir: "~> 1.15",
+      elixir: "~> 1.19",
       name: "OctoFetch",
       source_url: "https://github.com/akoutmos/octo_fetch",
       homepage_url: "https://hex.pm/packages/octo_fetch",
