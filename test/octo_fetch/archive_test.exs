@@ -195,6 +195,25 @@ defmodule OctoFetch.ArchiveTest do
                Archive.extract(corrupt_archive, "tool.zip", Path.join(tmp_dir, "out"))
     end
 
+    @tag skip: @windows && "Directory permissions cannot prevent writes on Windows"
+    test "returns a string error when a directory cannot be created during extraction", %{tmp_dir: tmp_dir} do
+      extract_dir = Path.join(tmp_dir, "read-only")
+      File.mkdir_p!(extract_dir)
+      File.chmod!(extract_dir, 0o555)
+      on_exit(fn -> File.chmod(extract_dir, 0o755) end)
+
+      # Permissions do not stop root, so there is nothing to test when running as root
+      if File.mkdir(Path.join(extract_dir, "probe")) != :ok do
+        tarball = build_tar_gz(tmp_dir, [{"bin/tool", "binary"}])
+
+        # OTP 29's erl_tar raises here, earlier versions return the error
+        assert {:error, "Failed to extract tool.tar.gz: " <> reason} =
+                 Archive.extract(tarball, "tool.tar.gz", extract_dir)
+
+        assert reason =~ "eacces"
+      end
+    end
+
     test "returns a string error when an archive cannot be extracted to disk", %{tmp_dir: tmp_dir} do
       # A regular file where the extraction directory should be
       blocked_dir = Path.join(tmp_dir, "blocked")

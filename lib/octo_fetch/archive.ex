@@ -161,10 +161,19 @@ defmodule OctoFetch.Archive do
   defp untar(archive, regular_files, extract_dir, artifact_name) do
     files = Enum.map(regular_files, fn {_relative_path, raw_name} -> raw_name end)
 
-    case :erl_tar.extract(archive, [:compressed, {:cwd, String.to_charlist(extract_dir)}, {:files, files}]) do
+    case erl_tar_extract(archive, [:compressed, {:cwd, String.to_charlist(extract_dir)}, {:files, files}]) do
       :ok -> :ok
       {:error, reason} -> {:error, "Failed to extract #{artifact_name}: #{inspect(reason)}"}
     end
+  end
+
+  # On OTP 29, erl_tar raises a MatchError instead of returning an error when it cannot create
+  # the directory for a file it extracts (for example {:error, :eacces}, or {:error, :eexist} on
+  # Windows when a path component is a file). Earlier OTP versions return the error.
+  defp erl_tar_extract(archive, options) do
+    :erl_tar.extract(archive, options)
+  rescue
+    error in MatchError -> {:error, error.term}
   end
 
   # Validates every entry name and returns `{relative_path, raw_name}` for the regular files.
