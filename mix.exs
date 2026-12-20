@@ -80,7 +80,7 @@ defmodule OctoFetch.MixProject do
   defp package do
     [
       name: "octo_fetch",
-      files: ~w(lib mix.exs README.md LICENSE CHANGELOG.md),
+      files: ~w(lib mix.exs README.md LICENSE CHANGELOG.md images),
       licenses: ["MIT"],
       maintainers: ["Alex Koutmos"],
       links: %{
