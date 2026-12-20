@@ -15,7 +15,8 @@ defmodule OctoFetch.Downloader do
 
   @doc """
   This callback generates the base URL for the artifact based on the provided GitHub repo
-  and the requested version. The default implementation from `OctoFetch` is:
+  and the requested version. Only `https://` URLs are accepted. The default implementation
+  from `OctoFetch` is:
 
   ```elixir
   def base_url(github_repo, version) do
@@ -26,7 +27,7 @@ defmodule OctoFetch.Downloader do
   @callback base_url(github_repo :: String.t(), version :: String.t()) :: String.t()
 
   @doc """
-  This callback returns the default version that sould be downloaded if the
+  This callback returns the default version that should be downloaded if the
   user does not override the version. It will default to the value of `:latest_version`
   as provided to the `OctoFetch` `__using__/1` macro.
   """
@@ -35,28 +36,30 @@ defmodule OctoFetch.Downloader do
   @doc """
   This function must be implemented by your downloader module and is used to
   dynamically generate the name of the download artifact based on the user's
-  running environment. For example, for Litestream you would do something like
-  so to ensure that users download the proper artifact:
+  running environment. If the artifact is not an archive, the name is also used
+  as the file name that is written to the output directory. For example, for
+  Litestream you would do something like so to ensure that users download the
+  proper artifact:
 
   ```elixir
   def download_name(version, :darwin, arch), do: "litestream-v\#{version}-darwin-\#{arch}.zip"
   def download_name(version, :linux, arch), do: "litestream-v\#{version}-linux-\#{arch}.tar.gz"
   ```
   """
-  @callback download_name(version :: String.t(), operation_system :: os(), architecture :: arch()) ::
+  @callback download_name(version :: String.t(), operating_system :: os(), architecture :: arch()) ::
               String.t()
 
   @doc """
   This callback is invoked whenever a file is written to the filesystem as
-  a result from the download. This callback may be invoked several times
+  a result of the download. This callback may be invoked several times
   if the download was an archive file and contained multiple files.
   """
   @callback post_write_hook(file :: String.t()) :: :ok
 
   @doc """
   This callback is invoked prior to a file being downloaded. This gives you
-  the opportunity to skip the download if you so chose by returning `:skip` or `{:skip, any()}`.
-  Otherwise, return `:cont` to continue with the download. If you return the `{:skip, any()}` typle,
+  the opportunity to skip the download if you so choose by returning `:skip` or `{:skip, any()}`.
+  Otherwise, return `:cont` to continue with the download. If you return the `{:skip, any()}` tuple,
   you can use the second element in the tuple to provide your downstream consumers information about
   why the download was skipped. The most obvious case for this is to skip downloading because the
   file/directory already exists on disk and the `:skip` tuple can contain the absolute path to that

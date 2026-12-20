@@ -1,39 +1,53 @@
 name: OctoFetch CI
 
-env:
-  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
 on:
   push:
-    branches: [ master ]
+    branches: [master]
   pull_request:
-    branches: [ master ]
+    branches: [master]
 
+# Least privilege by default: the GITHUB_TOKEN can only read the repo contents.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Third-party actions are pinned to full commit SHAs (tags can be moved to point at malicious
+# code). Dependabot keeps the SHAs and the version comments up to date.
 jobs:
   static_analysis:
     name: Static Analysis
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v2
-      - name: Set up Elixir
-        uses: erlef/setup-beam@v1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          elixir-version: '1.14.0'
-          otp-version: '25.0'
+          persist-credentials: false
+      - name: Set up Elixir
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: "1.20"
+          otp-version: "29"
       - name: Restore cache
-        uses: actions/cache@v3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             deps
             _build
             priv/plts
-          key: ${{ runner.os }}-mix-${{ hashFiles('**/mix.lock') }}
+          key: ${{ runner.os }}-otp29-elixir1.20-mix-${{ hashFiles('**/mix.lock') }}
           restore-keys: |
-            ${{ runner.os }}-mix-
+            ${{ runner.os }}-otp29-elixir1.20-mix-
       - name: Install dependencies
-        run: mix deps.get
+        run: mix deps.get --check-locked
+      - name: Check for retired Hex packages
+        run: mix hex.audit
+      - name: Check for unused dependencies
+        run: mix deps.unlock --check-unused
       - name: Mix Formatter
         run: mix format --check-formatted
       - name: Check for compiler warnings
@@ -44,27 +58,44 @@ jobs:
         run: mix dialyzer
 
   unit_test:
-    name: Run ExUnit tests
-    runs-on: ubuntu-latest
+    name: Tests (Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
 
     strategy:
+      fail-fast: false
       matrix:
-        elixir:
-          - '1.14'
-        otp:
-          - '25.0'
+        include:
+          # Oldest supported versions
+          - elixir: "1.19"
+            otp: "27"
+          # Latest versions (coverage is reported from this one)
+          - elixir: "1.20"
+            otp: "29"
+            coverage: true
+
+    env:
+      MIX_ENV: test
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Elixir
-        uses: erlef/setup-beam@v1
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: ${{ matrix.elixir }}
           otp-version: ${{ matrix.otp }}
       - name: Install dependencies
-        run: mix deps.get
+        run: mix deps.get --check-locked
       - name: ExUnit tests
+        if: ${{ !matrix.coverage }}
+        run: mix test --warnings-as-errors
+      - name: ExUnit tests with coverage
+        if: ${{ matrix.coverage }}
+        # Only this step gets the token (needed to upload coverage), rather than every step in
+        # the workflow, including the ones that compile and run third-party dependency code.
         env:
-          MIX_ENV: test
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: mix coveralls.github

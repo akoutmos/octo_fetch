@@ -3,9 +3,10 @@ defmodule OctoFetch do
   This library allows you to download release artifacts from GitHub. By using this library
   you get the following functionality for your GitHub downloader client:
 
-  - Automatic SHA validation for downloaded artifacts (security measure to ensure that
+  - Automatic SHA256 validation for downloaded artifacts (security measure to ensure that
     users download valid copies of artifacts)
-  - Automatic archive extraction for `.zip` and `.tar.gz` downloads
+  - Automatic archive extraction for `.zip` and `.tar.gz` downloads, with protection against
+    archive entries that try to write outside of the output directory
   - Dynamic artifact downloading based on user's platform
   - Support only specific versions of artifacts from the provided repo
 
@@ -15,7 +16,7 @@ defmodule OctoFetch do
   a downloader module like so:
 
   ```elixir
-  defmodule LiteStream.Downloader do
+  defmodule Litestream.Downloader do
     use OctoFetch,
       latest_version: "0.3.9",
       github_repo: "benbjohnson/litestream",
@@ -56,16 +57,37 @@ defmodule OctoFetch do
 
   Be sure to look at the `OctoFetch.download/3` docs for supported options and
   `OctoFetch.Downloader` to see what behaviour callbacks you can override.
+
+  ## Security model
+
+  - Every artifact must have a pinned SHA256 checksum in `:download_versions`. The checksum is
+    verified before anything is extracted or written to disk, so a release asset that was
+    swapped out upstream after you pinned it will be rejected.
+  - Downloads are only performed over HTTPS with peer and hostname verification enabled.
+  - Archive entries with absolute paths or `..` segments cause the whole artifact to be rejected.
+  - Files are written to a temporary file and renamed into place so that a partially written
+    binary is never left behind under its final name.
+  - `:github_repo` and `:download_versions` can only be set via `use OctoFetch`, and cannot be
+    overridden when calling `download/2` at runtime.
   """
 
   require Logger
 
+  alias OctoFetch.Archive
+  alias OctoFetch.HTTP
+  alias OctoFetch.Platform
+
+  @required_opts [:latest_version, :github_repo, :download_versions]
+
+  # These options determine *what* gets downloaded and *what checksum it must have*, so they can
+  # only be provided at compile time via `use OctoFetch`.
+  @compile_time_only_opts [:latest_version, :github_repo, :download_versions]
+
   defmacro __using__(opts) do
-    # Validated that the required options are provided
-    [:latest_version, :github_repo, :download_versions]
-    |> Enum.each(fn key ->
+    # Validate that the required options are provided
+    Enum.each(@required_opts, fn key ->
       unless Keyword.has_key?(opts, key) do
-        raise "#{key} is a required option when calling `use OctoFetch`"
+        raise ArgumentError, "#{inspect(key)} is a required option when calling `use OctoFetch`"
       end
     end)
 
@@ -73,6 +95,9 @@ defmodule OctoFetch do
 
     quote do
       @behaviour OctoFetch.Downloader
+
+      # Validates the downloader configuration (checksum formats, etc) once the module is compiled
+      @after_compile OctoFetch
 
       @impl true
       def base_url(github_repo, version) do
@@ -101,7 +126,7 @@ defmodule OctoFetch do
 
       @impl true
       def download(output_dir, opts \\ []) do
-        opts = Keyword.merge(unquote(opts), opts)
+        opts = OctoFetch.__merge_runtime_opts__(__MODULE__, unquote(opts), opts)
         OctoFetch.download(__MODULE__, output_dir, opts)
       end
 
@@ -114,6 +139,30 @@ defmodule OctoFetch do
     end
   end
 
+  @doc false
+  def __after_compile__(env, _bytecode) do
+    case validate_config(env.module.init_opts()) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        raise ArgumentError, "invalid OctoFetch configuration in #{inspect(env.module)}: #{reason}"
+    end
+  end
+
+  @doc false
+  def __merge_runtime_opts__(downloader_module, compile_time_opts, runtime_opts) do
+    case Keyword.take(runtime_opts, @compile_time_only_opts) do
+      [] ->
+        Keyword.merge(compile_time_opts, runtime_opts)
+
+      forbidden ->
+        raise ArgumentError,
+              "#{inspect(Keyword.keys(forbidden))} can only be configured via `use OctoFetch` and cannot be " <>
+                "overridden when calling #{inspect(downloader_module)}.download/2"
+    end
+  end
+
   @doc """
   Download the GitHub release artifact and write it to the specified location.
 
@@ -123,13 +172,18 @@ defmodule OctoFetch do
     be downloaded. But you can also specify any additional versions that are also supported by the
     `:download_versions` map.
 
-  - `override_operating_system`: By default, the operating system is dynamically deteremined based on
-     the what the BEAM reports. If you would like to override those results, you can pass
-     `:windows`, `:darwin`, or `:linux`.
+  - `override_operating_system`: By default, the operating system is dynamically determined based on
+    what the BEAM reports. If you would like to override those results, you can pass
+    `:windows`, `:darwin`, `:linux`, or `:freebsd`.
 
-  - `override_architecture`: By default, the architecture is dynamically deteremined based on
-    the what the BEAM reports. If you would like to override those results, you can pass `:amd64`
+  - `override_architecture`: By default, the architecture is dynamically determined based on
+    what the BEAM reports. If you would like to override those results, you can pass `:amd64`
     or `:arm64`.
+
+  - `connect_timeout`: How long (in milliseconds) to wait to establish a connection. Defaults to 30 seconds.
+
+  - `download_timeout`: How long (in milliseconds) to wait for the whole download to complete.
+    Defaults to 10 minutes.
   """
   @spec download(downloader_module :: module(), output_dir :: String.t(), opts :: Keyword.t()) ::
           OctoFetch.Downloader.download_result()
@@ -142,42 +196,24 @@ defmodule OctoFetch do
         downloader_module.default_version()
       end)
 
-    with :ok <- check_output_dir(output_dir),
+    with :ok <- validate_config(opts),
+         :ok <- check_output_dir(output_dir),
          {:ok, version_downloads} <- check_requested_version(version, version_download_matrix),
          {:ok, operating_system} <- get_platform_os(opts),
          {:ok, architecture} <- get_platform_architecture(opts),
          {:ok, sha_checksum} <-
            get_sha_for_platform(operating_system, architecture, version_downloads),
-         {:ok, github_base_url} <-
-           generate_github_base_url(downloader_module, github_repo, version),
          {:ok, artifact_name} <-
            generate_artifact_name(downloader_module, version, operating_system, architecture),
-         full_download_url <- Path.join(github_base_url, artifact_name),
-         :cont <- downloader_module.pre_download_hook(artifact_name, output_dir),
+         {:ok, full_download_url} <-
+           generate_download_url(downloader_module, github_repo, version, artifact_name),
+         :cont <- run_pre_download_hook(downloader_module, artifact_name, output_dir),
          {:ok, artifact_contents} <- download_artifact(full_download_url, opts),
          :ok <- verify_artifact_checksum(artifact_contents, sha_checksum, full_download_url),
-         {:ok, files_to_write} <-
-           maybe_extract_artifact_contents(artifact_contents, artifact_name) do
+         {:ok, archive_entries} <- Archive.extract(artifact_contents, artifact_name),
+         {:ok, files_to_write} <- Archive.validate_entries(archive_entries) do
       {successful_files, failed_files} =
-        files_to_write
-        |> Enum.reduce({[], []}, fn {file_name, file_contents}, {successful_acc, failed_acc} ->
-          file_write_path = Path.join(output_dir, file_name)
-          file_write_dir = Path.dirname(file_write_path)
-
-          with {:make_directory, :ok} <- {:make_directory, File.mkdir_p(file_write_dir)},
-               {:write_file, :ok} <- {:write_file, File.write(file_write_path, file_contents)} do
-            downloader_module.post_write_hook(file_write_path)
-            {[file_write_path | successful_acc], failed_acc}
-          else
-            {:make_directory, error} ->
-              Logger.warning("Failed to create directory for #{file_write_path}: #{inspect(error)}")
-              {successful_acc, [file_write_path | failed_acc]}
-
-            {:write_file, error} ->
-              Logger.warning("Failed to extract #{file_write_path}: #{inspect(error)}")
-              {successful_acc, [file_write_path | failed_acc]}
-          end
-        end)
+        Archive.write_files(files_to_write, output_dir, &downloader_module.post_write_hook/1)
 
       {:ok, successful_files, failed_files}
     else
@@ -193,105 +229,112 @@ defmodule OctoFetch do
     end
   end
 
+  @doc false
+  @spec validate_config(Keyword.t()) :: :ok | {:error, String.t()}
+  def validate_config(opts) do
+    with :ok <- validate_github_repo(Keyword.get(opts, :github_repo)),
+         :ok <- validate_latest_version(Keyword.get(opts, :latest_version)) do
+      validate_download_versions(Keyword.get(opts, :download_versions))
+    end
+  end
+
+  defp validate_github_repo(github_repo) when is_binary(github_repo) do
+    valid_format? = Regex.match?(~r/\A[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\z/, github_repo)
+    dot_segments? = github_repo |> String.split("/") |> Enum.any?(&(&1 in [".", ".."]))
+
+    if valid_format? and not dot_segments? do
+      :ok
+    else
+      {:error, ":github_repo must be in the form \"owner/repo\", got: #{inspect(github_repo)}"}
+    end
+  end
+
+  defp validate_github_repo(github_repo) do
+    {:error, ":github_repo must be a string in the form \"owner/repo\", got: #{inspect(github_repo)}"}
+  end
+
+  # :latest_version is not passed when OctoFetch.download/3 is called directly
+  defp validate_latest_version(nil), do: :ok
+  defp validate_latest_version(version) when is_binary(version), do: :ok
+  defp validate_latest_version(version), do: {:error, ":latest_version must be a string, got: #{inspect(version)}"}
+
+  defp validate_download_versions(download_versions) when is_map(download_versions) do
+    Enum.reduce_while(download_versions, :ok, fn
+      {version, builds}, :ok when is_binary(version) and is_list(builds) ->
+        case Enum.find(builds, &(not valid_build?(&1))) do
+          nil ->
+            {:cont, :ok}
+
+          invalid_build ->
+            {:halt,
+             {:error,
+              "invalid entry for version #{inspect(version)} in :download_versions: #{inspect(invalid_build)}. " <>
+                "Entries must be {os :: atom(), arch :: atom(), sha256 :: String.t()} where sha256 is " <>
+                "the 64 character hex encoded SHA256 checksum of the artifact"}}
+        end
+
+      {version, _builds}, :ok ->
+        {:halt,
+         {:error,
+          "invalid :download_versions entry for #{inspect(version)}. Expected a string version mapped to a list"}}
+    end)
+  end
+
+  defp validate_download_versions(download_versions) do
+    {:error, ":download_versions must be a map, got: #{inspect(download_versions)}"}
+  end
+
+  defp valid_build?({os, arch, sha}) when is_atom(os) and is_atom(arch) and is_binary(sha) do
+    Regex.match?(~r/\A[0-9a-fA-F]{64}\z/, sha)
+  end
+
+  defp valid_build?(_), do: false
+
   defp check_output_dir(output_dir) do
-    if File.exists?(output_dir) do
+    if File.dir?(output_dir) do
       :ok
     else
       {:error, "Output directory #{output_dir} does not exist"}
     end
   end
 
-  defp maybe_extract_artifact_contents(artifact_contents, artifact_name) do
-    cond do
-      String.ends_with?(artifact_name, ".zip") ->
-        unzip_download(artifact_contents)
+  defp run_pre_download_hook(downloader_module, artifact_name, output_dir) do
+    case downloader_module.pre_download_hook(artifact_name, output_dir) do
+      :cont ->
+        :cont
 
-      String.ends_with?(artifact_name, ".tar.gz") ->
-        untar_download(artifact_contents)
+      :skip ->
+        :skip
 
-      true ->
-        {:ok, [{artifact_name, artifact_contents}]}
+      {:skip, _metadata} = skip_tuple ->
+        skip_tuple
+
+      unexpected ->
+        {:error,
+         "#{inspect(downloader_module)}.pre_download_hook/2 must return :cont, :skip or {:skip, any()}, " <>
+           "got: #{inspect(unexpected)}"}
     end
-  end
-
-  defp unzip_download(artifact_contents) do
-    :zip.extract(artifact_contents, [:memory])
-  end
-
-  defp untar_download(artifact_contents) do
-    :erl_tar.extract({:binary, artifact_contents}, [:memory, :compressed])
   end
 
   defp download_artifact(download_url, opts) do
     github_repo = Keyword.fetch!(opts, :github_repo)
 
-    Logger.info("Downloading #{github_repo} from #{download_url}")
+    Logger.info("Downloading #{github_repo} from #{HTTP.redact_url(download_url)}")
 
-    # Ensure that the necessary applications have been started
-    {:ok, _} = Application.ensure_all_started(:inets)
-    {:ok, _} = Application.ensure_all_started(:ssl)
-
-    http_proxy = System.get_env("HTTP_PROXY") || System.get_env("http_proxy")
-    https_proxy = System.get_env("HTTPS_PROXY") || System.get_env("https_proxy")
-
-    if http_proxy do
-      Logger.debug("Using HTTP_PROXY: #{http_proxy}")
-      %{host: host, port: port} = URI.parse(http_proxy)
-      :httpc.set_options([{:proxy, {{String.to_charlist(host), port}, []}}])
-    end
-
-    if https_proxy do
-      Logger.debug("Using HTTPS_PROXY: #{https_proxy}")
-      %{host: host, port: port} = URI.parse(https_proxy)
-      :httpc.set_options([{:https_proxy, {{String.to_charlist(host), port}, []}}])
-    end
-
-    # https://erlef.github.io/security-wg/secure_coding_and_deployment_hardening/inets
-    cacertfile = CAStore.file_path() |> String.to_charlist()
-
-    http_options = [
-      ssl: [
-        verify: :verify_peer,
-        cacertfile: cacertfile,
-        depth: 2,
-        customize_hostname_check: [
-          match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
-        ],
-        versions: protocol_versions()
-      ]
-    ]
-
-    options = [body_format: :binary, max_header_size: 65_536]
-
-    case :httpc.request(:get, {download_url, []}, http_options, options) do
-      {:ok, {{_, 200, _}, _headers, body}} ->
-        {:ok, body}
-
-      error ->
-        {:error, "Failed to download #{github_repo} from #{download_url}: #{inspect(error)}"}
-    end
+    HTTP.get(download_url, opts)
   end
 
   defp verify_artifact_checksum(artifact_contents, known_sha_checksum, download_url) do
     computed_sha =
       :sha256
       |> :crypto.hash(artifact_contents)
-      |> Base.encode16()
-      |> String.downcase()
+      |> Base.encode16(case: :lower)
 
-    if known_sha_checksum == computed_sha do
+    if String.downcase(known_sha_checksum) == computed_sha do
       :ok
     else
-      {:error, "Invalid SHA256 value computed for #{download_url}"}
+      {:error, "Invalid SHA256 value computed for #{HTTP.redact_url(download_url)}"}
     end
-  end
-
-  defp protocol_versions do
-    if otp_version() < 25, do: [:"tlsv1.2"], else: [:"tlsv1.2", :"tlsv1.3"]
-  end
-
-  defp otp_version do
-    :erlang.system_info(:otp_release) |> List.to_integer()
   end
 
   defp get_sha_for_platform(operating_system, architecture, version_downloads) do
@@ -314,69 +357,47 @@ defmodule OctoFetch do
   defp check_requested_version(requested_version, supported_versions) do
     case Map.fetch(supported_versions, requested_version) do
       {:ok, sha_checksums} -> {:ok, sha_checksums}
-      _ -> {:error, "#{requested_version} is not a supported version"}
+      # String versions keep the plain message (downstream tests match on it); anything else is
+      # inspected rather than risking a Protocol.UndefinedError while building the error
+      _ when is_binary(requested_version) -> {:error, "#{requested_version} is not a supported version"}
+      _ -> {:error, "#{inspect(requested_version)} is not a supported version"}
     end
   end
 
-  defp generate_github_base_url(downloader_module, github_repo, version) do
-    {:ok, downloader_module.base_url(github_repo, version)}
+  defp generate_download_url(downloader_module, github_repo, version, artifact_name) do
+    base_url = downloader_module.base_url(github_repo, version)
+    download_url = String.trim_trailing(base_url, "/") <> "/" <> String.trim_leading(artifact_name, "/")
+
+    case URI.parse(download_url) do
+      %URI{scheme: "https", host: host} when is_binary(host) and host != "" ->
+        {:ok, download_url}
+
+      _ ->
+        {:error, "Refusing to download #{HTTP.redact_url(download_url)} as only https:// URLs are supported"}
+    end
   end
 
   defp get_platform_os(opts) do
-    opts
-    |> Keyword.get_lazy(:override_operating_system, fn ->
-      case :os.type() do
-        {:win32, _} ->
-          :windows
-
-        {:unix, :darwin} ->
-          :darwin
-
-        {:unix, :linux} ->
-          :linux
-
-        {:unix, :freebsd} ->
-          :freebsd
-
-        unknown_os ->
-          {:error,
-           "Open up an issue at https://github.com/akoutmos/octo_fetch as OS could not be derived for: os=#{inspect(unknown_os)}"}
-      end
-    end)
-    |> case do
-      {:error, error} -> {:error, error}
-      os -> {:ok, os}
+    case Keyword.fetch(opts, :override_operating_system) do
+      {:ok, operating_system} -> {:ok, operating_system}
+      :error -> Platform.current_os()
     end
   end
 
   defp get_platform_architecture(opts) do
-    opts
-    |> Keyword.get_lazy(:override_architecture, fn ->
-      arch_str = :erlang.system_info(:system_architecture)
-      [arch | _] = arch_str |> List.to_string() |> String.split("-")
-
-      case {:os.type(), arch, :erlang.system_info(:wordsize) * 8} do
-        {{:win32, _}, _arch, 64} ->
-          :amd64
-
-        {_os, arch, 64} when arch in ~w(arm aarch64) ->
-          :arm64
-
-        {_os, arch, 64} when arch in ~w(amd64 x86_64) ->
-          :amd64
-
-        {os, arch, _wordsize} ->
-          {:error,
-           "Open up an issue at https://github.com/akoutmos/octo_fetch as architecture could not be derived for: os=#{inspect(os)}, arch=#{inspect(arch)}"}
-      end
-    end)
-    |> case do
-      {:error, error} -> {:error, error}
-      arch -> {:ok, arch}
+    case Keyword.fetch(opts, :override_architecture) do
+      {:ok, architecture} -> {:ok, architecture}
+      :error -> Platform.current_architecture()
     end
   end
 
   defp generate_artifact_name(downloader_module, version, operating_system, architecture) do
-    {:ok, downloader_module.download_name(version, operating_system, architecture)}
+    case downloader_module.download_name(version, operating_system, architecture) do
+      artifact_name when is_binary(artifact_name) and artifact_name != "" ->
+        {:ok, artifact_name}
+
+      other ->
+        {:error, "#{inspect(downloader_module)}.download_name/3 must return a non-empty string, got: #{inspect(other)}"}
+    end
   end
 end

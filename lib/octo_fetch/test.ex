@@ -15,8 +15,7 @@ defmodule OctoFetch.Test do
     download_versions = Keyword.fetch!(downloader_module.init_opts(), :download_versions)
 
     # Create a place to store the file downloads
-    tmp_octo_fetch_dir = Path.join(System.tmp_dir!(), "/octo_fetch_test_downloads")
-    File.mkdir_p!(tmp_octo_fetch_dir)
+    tmp_octo_fetch_dir = create_tmp_dir!()
 
     try do
       download_versions
@@ -49,8 +48,7 @@ defmodule OctoFetch.Test do
   """
   def test_version_for_current_platform(downloader_module, version) do
     # Create a place to store the file downloads
-    tmp_octo_fetch_dir = Path.join(System.tmp_dir!(), "/octo_fetch_test_downloads")
-    File.mkdir_p!(tmp_octo_fetch_dir)
+    tmp_octo_fetch_dir = create_tmp_dir!()
 
     try do
       # A dir for the output of the current build
@@ -67,5 +65,15 @@ defmodule OctoFetch.Test do
         File.rm_rf!(tmp_octo_fetch_dir)
       end
     end
+  end
+
+  # Each call gets its own randomly named directory. `File.mkdir!/1` (rather than `mkdir_p!/1`)
+  # fails if the path already exists, so a directory or symlink planted ahead of time in a shared
+  # temp directory is never reused, and concurrent test runs never delete each other's files.
+  defp create_tmp_dir! do
+    suffix = 12 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+    tmp_dir = Path.join(System.tmp_dir!(), "octo_fetch_test_downloads_#{suffix}")
+    File.mkdir!(tmp_dir)
+    tmp_dir
   end
 end
