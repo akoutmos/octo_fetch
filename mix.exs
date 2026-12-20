@@ -1,11 +1,13 @@
 defmodule OctoFetch.MixProject do
   use Mix.Project
 
+  @version "0.6.0"
+
   def project do
     [
       app: :octo_fetch,
-      version: "0.5.0",
-      elixir: "~> 1.13",
+      version: @version,
+      elixir: "~> 1.15",
       name: "OctoFetch",
       source_url: "https://github.com/akoutmos/octo_fetch",
       homepage_url: "https://hex.pm/packages/octo_fetch",
@@ -14,19 +16,20 @@ defmodule OctoFetch.MixProject do
       start_permanent: Mix.env() == :prod,
       test_coverage: [tool: ExCoveralls],
       dialyzer: [
-        plt_file: {:no_warn, "priv/plts/dialyzer.plt"}
+        plt_file: {:no_warn, "priv/plts/dialyzer.plt"},
+        # OctoFetch.Test uses ExUnit assertions
+        plt_add_apps: [:ex_unit]
       ],
       package: package(),
       deps: deps(),
-      docs: docs(),
-      aliases: aliases()
+      docs: docs()
     ]
   end
 
   # Run "mix help compile.app" to learn about applications.
   def application do
     [
-      extra_applications: [:logger, :inets, :public_key]
+      extra_applications: [:logger, :crypto, :inets, :public_key, :ssl]
     ]
   end
 
@@ -49,8 +52,7 @@ defmodule OctoFetch.MixProject do
   defp deps do
     [
       # Production dependencies
-      {:castore, "~> 0.1 or ~> 1.0"},
-      {:ssl_verify_fun, "~> 1.1"},
+      {:castore, "~> 1.0"},
 
       # Development dependencies
       {:ex_doc, "~> 0.40", only: :dev},
@@ -63,8 +65,9 @@ defmodule OctoFetch.MixProject do
   defp docs do
     [
       main: "readme",
-      source_ref: "master",
-      logo: "guides/images/logo.svg",
+      source_ref: "v#{@version}",
+      # The README references its images as images/..., which works on GitHub, hex.pm and in the docs
+      assets: %{"images" => "images"},
       extras: [
         "README.md"
       ]
@@ -82,23 +85,5 @@ defmodule OctoFetch.MixProject do
         "Sponsor" => "https://github.com/sponsors/akoutmos"
       }
     ]
-  end
-
-  defp aliases do
-    [
-      docs: ["docs", &copy_files/1]
-    ]
-  end
-
-  defp copy_files(_) do
-    # Set up directory structure
-    File.mkdir_p!("./doc/guides/images")
-
-    # Copy over image files
-    "./guides/images/"
-    |> File.ls!()
-    |> Enum.each(fn image_file ->
-      File.cp!("./guides/images/#{image_file}", "./doc/guides/images/#{image_file}")
-    end)
   end
 end

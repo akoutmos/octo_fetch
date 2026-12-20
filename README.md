@@ -1,10 +1,5 @@
-<!--START-->
 <p align="center">
-  <img align="center" width="33%" src="guides/images/logo.svg" alt="OctoFetch Logo">
-</p>
-
-<p align="center">
-  Download, verify, and extract GitHub release artifacts effortlessly right from Elixir
+  <img align="center" width="100%" src="images/octo_fetch_banner.png" alt="OctoFetch hero banner">
 </p>
 
 <p align="center">
@@ -14,7 +9,7 @@
 
   <a href="https://github.com/akoutmos/octo_fetch/actions">
     <img alt="GitHub Workflow Status (master)"
-    src="https://img.shields.io/github/actions/workflow/status/akoutmos/octo_fetch/main.yml?label=Build%20Status&style=for-the-badge&branch=master">
+    src="https://img.shields.io/github/actions/workflow/status/akoutmos/octo_fetch/main.yml?label=Build&style=for-the-badge&branch=master">
   </a>
 
   <a href="https://coveralls.io/github/akoutmos/octo_fetch?branch=master">
@@ -22,18 +17,18 @@
   </a>
 
   <a href="https://github.com/sponsors/akoutmos">
-    <img alt="Support OctoFetch" src="https://img.shields.io/badge/Support%20the%20project-%E2%9D%A4-lightblue?style=for-the-badge">
+    <img alt="Support OctoFetch" src="https://img.shields.io/badge/Support%20OctoFetch-%E2%9D%A4-lightblue?style=for-the-badge">
   </a>
 </p>
 
 <br>
-<!--END-->
 
 # Contents
 
 - [Installation](#installation)
-- [Supporting OctoFetch](#supporting-octofetch)
+- [Level Up Your Elixir Skills!](#level-up-your-elixir-skills)
 - [Setting Up OctoFetch](#setting-up-octofetch)
+- [Security](#security)
 - [Attribution](#attribution)
 
 ## Installation
@@ -51,28 +46,44 @@ end
 
 Documentation can be found at [https://hexdocs.pm/octo_fetch](https://hexdocs.pm/octo_fetch).
 
-## Supporting OctoFetch
+## Level Up Your Elixir Skills!
 
-If you rely on this library, it would much appreciated if you can give back to the project in order to help
-ensure its continued development.
+Everything I have learned building production Elixir systems ends up in one of
+two places: an open source library on [Hex](https://hex.pm/users/akoutmos), or a
+book. The libraries are free and will stay that way. The books are what let me
+keep writing them.
 
-### Gold Sponsors
+If this library has been useful to you, picking up one of my books is the best
+way to support this library and the many others that I maintain. You'll also
+gain knowledge that took me years to attain!
 
-<a href="https://github.com/sponsors/akoutmos/sponsorships?sponsor=akoutmos&tier_id=58083">
-  <img align="center" height="175" src="guides/images/your_logo_here.png" alt="Support the project">
-</a>
+<p align="center">
+  <a target="_blank" href="https://financialelixir.dev"><img src="images/elixir_for_finance.png" width="180" /></a>
+  <a target="_blank" href="https://elixirpatterns.dev"><img src="images/elixir_patterns.png" width="180" /></a>
+  <a target="_blank" href="https://programmingnerves.dev"><img src="images/programming_nerves.png" width="180" /></a>
+  <a target="_blank" href="https://pragprog.com/titles/passweather/build-a-weather-station-with-elixir-and-nerves"><img
+  src="images/weather_station.png" width="180" /></a>
+</p>
 
-### Silver Sponsors
+**[Elixir For Finance](https://www.financialelixir.dev)** — Learn how to
+navigate markets and trading without leaving the BEAM. Livebook for exploration,
+Explorer for dataframes, VegaLite for visualizations. This book goes through it
+all!
 
-<a href="https://github.com/sponsors/akoutmos/sponsorships?sponsor=akoutmos&tier_id=58082">
-  <img align="center" height="150" src="guides/images/your_logo_here.png" alt="Support the project">
-</a>
+**[Elixir Patterns](https://elixirpatterns.dev)** — The essential BEAM handbook
+for the busy developer. The patterns and mental models covered in this book
+teach you how to build scalable systems that can handle whatever production
+throws at them.
 
-### Bronze Sponsors
+**[Programming Nerves](https://www.programmingnerves.dev/)** — The best place to
+start if you are looking to get your own hardware projects up and running with
+Elixir and Nerves. I doubt you'll find a more fun and enjoyable hardware book
+out there!
 
-<a href="https://github.com/sponsors/akoutmos/sponsorships?sponsor=akoutmos&tier_id=17615">
-  <img align="center" height="125" src="guides/images/your_logo_here.png" alt="Support the project">
-</a>
+**[Build a Weather Station with Elixir and Nerves](https://pragprog.com/titles/passweather/build-a-weather-station-with-elixir-and-nerves/)**
+— A project-based introduction to Nerves. Wire up the sensors, capture readings
+and then pipe the data into a time series database that can be visualized with
+Grafana.
 
 ## Setting Up OctoFetch
 
@@ -81,7 +92,7 @@ to take care of all of the boilerplate, validation, and archive extraction. For 
 a downloader for Litestream, you can do the following:
 
 ```elixir
-defmodule LiteStream.Downloader do
+defmodule Litestream.Downloader do
   use OctoFetch,
     latest_version: "0.3.9",
     github_repo: "benbjohnson/litestream",
@@ -101,8 +112,8 @@ defmodule LiteStream.Downloader do
   # You must implement this function to generate the names of the downloads based on the
   # user's current running environment
   @impl true
-  def download_name(version, :darwin, arch), do: "litestream-v\#{version}-darwin-\#{arch}.zip"
-  def download_name(version, :linux, arch), do: "litestream-v\#{version}-linux-\#{arch}.tar.gz"
+  def download_name(version, :darwin, arch), do: "litestream-v#{version}-darwin-#{arch}.zip"
+  def download_name(version, :linux, arch), do: "litestream-v#{version}-linux-#{arch}.tar.gz"
 end
 ```
 
@@ -111,6 +122,22 @@ You would then be able to download the release artifact by doing the following:
 ```elixir
 iex (1) > Litestream.Downloader.download(".")
 {:ok, ["./litestream"], []}
+```
+
+## Security
+
+OctoFetch only writes artifacts whose SHA256 checksums you pinned in `:download_versions`. Downloads happen over
+HTTPS with certificate verification, the checksum is verified before anything touches the disk, and archives that
+contain absolute paths or `..` entries are rejected outright. See [SECURITY.md](SECURITY.md) for the full security
+model and for how to report a vulnerability.
+
+When adding a new version, compute the checksums from artifacts you downloaded yourself and cross-check them against
+the checksums the upstream project publishes. For example:
+
+```shell
+$ curl -sSL -o litestream.tar.gz https://github.com/benbjohnson/litestream/releases/download/v0.3.9/litestream-v0.3.9-linux-amd64.tar.gz
+$ shasum -a 256 litestream.tar.gz
+806e1cca4a2a105a36f219a4c212a220569d50a8f13f45f38ebe49e6699ab99f  litestream.tar.gz
 ```
 
 ## Attribution

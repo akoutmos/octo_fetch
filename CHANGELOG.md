@@ -5,12 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- Archive entries with absolute paths or `..` segments are now rejected before anything is written. Previously a
+  `.tar.gz` entry such as `../file` would be written outside of the output directory.
+- Only `https://` download URLs are accepted (relevant if `base_url/2` is overridden).
+- `:download_versions` checksums are validated when the downloader module is compiled, so a placeholder or
+  truncated checksum is caught immediately.
+- `:github_repo`, `:download_versions` and `:latest_version` can no longer be overridden via the runtime `opts` of
+  `download/2`, which previously allowed pinned checksums to be swapped out at runtime.
+- Proxy credentials are no longer written to the logs, and proxy settings are applied to a dedicated `:httpc`
+  profile instead of the global default profile shared with the rest of the application.
+- `OctoFetch.Test` helpers now use unique, exclusively created temporary directories.
+- Removed the unused `:ssl_verify_fun` dependency and dropped support for `castore` 0.1.x.
+- CI hardening: least-privilege `GITHUB_TOKEN` permissions, actions pinned to commit SHAs, Dependabot updates,
+  and a `SECURITY.md` with vulnerability reporting instructions.
+
+### Added
+
+- `:connect_timeout` and `:download_timeout` options (previously requests could hang indefinitely).
+- Support for `.tgz` archives.
+
+### Changed
+
+- Requires Elixir 1.15 or later.
+- Files are written to a temporary file and renamed into place, so an interrupted download never leaves a truncated
+  binary behind under its final name.
+- SHA256 checksums are compared case-insensitively.
+- `OctoFetch.download/3` returns `{:error, String.t()}` for corrupt archives, an output path that is not a directory,
+  and invalid `pre_download_hook/2` or `download_name/3` return values (some of these previously raised).
+
 ## [0.5.0] - 2026-03-24
 
 ### Added
 
 - `OctoFetch.Downloader.download/2` behaviour function can now return `{:skip, any()}` tuple so that downstream
-  consumers and receive additional metadata (like perhaps a path to an already downloaded binary).
+  consumers can receive additional metadata (like perhaps a path to an already downloaded binary).
 
 ## [0.4.0] - 2023-11-14
 
