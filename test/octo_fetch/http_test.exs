@@ -57,6 +57,50 @@ defmodule OctoFetch.HTTPTest do
     end
   end
 
+  describe "proxy_options/1 with NO_PROXY" do
+    test "translates NO_PROXY entries into the format :httpc understands" do
+      env = %{
+        "HTTPS_PROXY" => "http://proxy.local:3128",
+        "NO_PROXY" => " localhost, .Corp.Example.com,example.org:8080,10.0.0.1,192.168.0.0/16,[::1]:443,, "
+      }
+
+      assert [https_proxy: {{~c"proxy.local", 3128}, no_proxy}] = HTTP.proxy_options(env)
+
+      assert no_proxy == [
+               ~c"localhost",
+               ~c"*..localhost",
+               ~c"corp.example.com",
+               ~c"*..corp.example.com",
+               ~c"example.org",
+               ~c"*..example.org",
+               ~c"10.0.0.1",
+               ~c"::1"
+             ]
+    end
+
+    test "uses no_proxy when NO_PROXY is not set and disables the proxy for *" do
+      assert [https_proxy: {_proxy, [~c"internal", ~c"*..internal"]}] =
+               HTTP.proxy_options(%{"HTTPS_PROXY" => "http://proxy.local:3128", "no_proxy" => "internal"})
+
+      assert HTTP.proxy_options(%{"HTTPS_PROXY" => "http://proxy.local:3128", "NO_PROXY" => "*"}) == []
+    end
+  end
+
+  describe "proxy_auth_options/2" do
+    test "returns the credentials of the proxy that serves the URL's scheme" do
+      env = %{"HTTPS_PROXY" => "http://alice:p%40ss@secure.local:3128", "HTTP_PROXY" => "http://bob@plain.local:3128"}
+
+      assert HTTP.proxy_auth_options(env, "https://github.com/tool") == [proxy_auth: {~c"alice", ~c"p@ss"}]
+      assert HTTP.proxy_auth_options(env, "http://example.com/tool") == [proxy_auth: {~c"bob", ~c""}]
+    end
+
+    test "returns no options without credentials or a valid proxy" do
+      assert HTTP.proxy_auth_options(%{}, "https://github.com/tool") == []
+      assert HTTP.proxy_auth_options(%{"HTTPS_PROXY" => "http://proxy.local:3128"}, "https://github.com/tool") == []
+      assert HTTP.proxy_auth_options(%{"HTTPS_PROXY" => "http://alice:s3cr3t@:3128"}, "https://github.com/tool") == []
+    end
+  end
+
   test "redact_url/1 strips credentials" do
     assert HTTP.redact_url("https://user:pass@example.com/file.tar.gz") == "https://example.com/file.tar.gz"
     assert HTTP.redact_url("https://example.com/file.tar.gz") == "https://example.com/file.tar.gz"

@@ -68,8 +68,11 @@ defmodule OctoFetch.MixProject do
       source_ref: "v#{@version}",
       # The README references its images as images/..., which works on GitHub, hex.pm and in the docs
       assets: %{"images" => "images"},
+      # README links to SECURITY.md, and the CHANGELOG lists what changed for people upgrading
       extras: [
-        "README.md"
+        "README.md",
+        "CHANGELOG.md",
+        "SECURITY.md"
       ]
     ]
   end

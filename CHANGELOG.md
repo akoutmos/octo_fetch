@@ -32,17 +32,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   backported fix), as GitHub's release redirects can exceed that. The higher `:max_header_size` limit is only
   requested after `:httpc` reports the limit, so OTP versions without it don't log
   `Invalid option {max_header_size,65536} ignored`.
+- A non-string `:override_version` now returns an `{:error, String.t()}` instead of raising while building the error
+  message.
 
 ### Added
 
 - `:connect_timeout` and `:download_timeout` options (previously requests could hang indefinitely).
 - Support for `.tgz` archives.
+- `NO_PROXY`/`no_proxy` is honoured, and credentials in `HTTPS_PROXY`/`HTTP_PROXY` URLs are now sent to the proxy
+  (previously they were ignored, so authenticating proxies rejected every download).
 
 ### Changed
 
 - Requires Elixir 1.19 or later.
 - Files are written to a temporary file and renamed into place, so an interrupted download never leaves a truncated
-  binary behind under its final name.
+  binary behind under its final name. Replaced files keep their permissions, as before.
 - SHA256 checksums are compared case-insensitively.
 - `OctoFetch.download/3` returns `{:error, String.t()}` for corrupt archives, an output path that is not a directory,
   and invalid `pre_download_hook/2` or `download_name/3` return values (some of these previously raised).
@@ -51,7 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `OctoFetch.Downloader.download/2` behaviour function can now return `{:skip, any()}` tuple so that downstream
+- The `download/2` callback of `OctoFetch.Downloader` can now return `{:skip, any()}` tuple so that downstream
   consumers can receive additional metadata (like perhaps a path to an already downloaded binary).
 
 ## [0.4.0] - 2023-11-14

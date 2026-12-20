@@ -165,6 +165,13 @@ defmodule OctoFetchTest do
     end) =~ "invalid is not a supported version"
   end
 
+  test "Should return an error for non-string versions instead of crashing" do
+    capture_log(fn ->
+      assert {:error, "{:not, :a_version} is not a supported version"} =
+               Litestream.Fetcher.download(".", override_version: {:not, :a_version})
+    end)
+  end
+
   test "Should return an error if an invalid output directory is provided" do
     capture_log(fn ->
       assert {:error, "Output directory ./this/dir/does/not/exist does not exist"} =

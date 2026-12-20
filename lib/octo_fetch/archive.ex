@@ -133,17 +133,36 @@ defmodule OctoFetch.Archive do
   end
 
   defp write_file_atomically(path, contents) do
-    tmp_path = Path.join(Path.dirname(path), ".#{Path.basename(path)}.#{random_suffix()}.octo_fetch_tmp")
+    # The temporary file name deliberately does not contain the target file name. Downloaders
+    # commonly detect a finished download by matching file names in the output directory (e.g. in
+    # pre_download_hook/2), and a temporary file left behind by a crash must never look like one.
+    tmp_path = temp_path(path)
 
     # File.rename/2 replaces an existing file on every platform, including Windows where the
     # BEAM emulates the POSIX semantics
     with :ok <- File.write(tmp_path, contents, [:exclusive]),
+         :ok <- copy_existing_permissions(path, tmp_path),
          :ok <- File.rename(tmp_path, path) do
       :ok
     else
       error ->
         _ = File.rm(tmp_path)
         error
+    end
+  end
+
+  @doc false
+  def temp_path(path) do
+    Path.join(Path.dirname(path), ".octo_fetch-#{random_suffix()}.tmp")
+  end
+
+  # Overwriting a file in place keeps its permissions (e.g. an executable bit that a previous
+  # post_write_hook/1 set), so carry them over to the replacement file. Only the rwx bits are
+  # copied so that setuid/setgid bits never carry over to new contents.
+  defp copy_existing_permissions(path, tmp_path) do
+    case File.stat(path) do
+      {:ok, %File.Stat{type: :regular, mode: mode}} -> File.chmod(tmp_path, Bitwise.band(mode, 0o777))
+      _ -> :ok
     end
   end
 

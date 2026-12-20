@@ -357,7 +357,10 @@ defmodule OctoFetch do
   defp check_requested_version(requested_version, supported_versions) do
     case Map.fetch(supported_versions, requested_version) do
       {:ok, sha_checksums} -> {:ok, sha_checksums}
-      _ -> {:error, "#{requested_version} is not a supported version"}
+      # String versions keep the plain message (downstream tests match on it); anything else is
+      # inspected rather than risking a Protocol.UndefinedError while building the error
+      _ when is_binary(requested_version) -> {:error, "#{requested_version} is not a supported version"}
+      _ -> {:error, "#{inspect(requested_version)} is not a supported version"}
     end
   end
 

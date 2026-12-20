@@ -32,11 +32,12 @@ defmodule OctoFetch.HTTP do
     :ok = ensure_profile_started()
     :ok = :httpc.set_options(proxy_options(System.get_env()), @httpc_profile)
 
-    http_options = [
-      connect_timeout: Keyword.get(opts, :connect_timeout, @default_connect_timeout),
-      timeout: Keyword.get(opts, :download_timeout, @default_download_timeout),
-      ssl: ssl_options()
-    ]
+    http_options =
+      [
+        connect_timeout: Keyword.get(opts, :connect_timeout, @default_connect_timeout),
+        timeout: Keyword.get(opts, :download_timeout, @default_download_timeout),
+        ssl: ssl_options()
+      ] ++ proxy_auth_options(System.get_env(), url)
 
     options = [body_format: :binary]
 
@@ -102,19 +103,58 @@ defmodule OctoFetch.HTTP do
   end
 
   @doc """
-  Builds the `:httpc` proxy options from a map of environment variables (as returned by
-  `System.get_env/0`). Upper case variables take precedence over lower case ones, and invalid
-  proxy URLs are logged (without credentials) and ignored.
+  Builds the `:httpc` profile proxy options from a map of environment variables (as returned by
+  `System.get_env/0`). Upper case variables take precedence over lower case ones, invalid proxy
+  URLs are logged (without credentials) and ignored, and `NO_PROXY`/`no_proxy` is honoured.
   """
   @spec proxy_options(%{optional(String.t()) => String.t()}) :: Keyword.t()
   def proxy_options(env) do
-    [
-      proxy: proxy_from_env(env, ["HTTP_PROXY", "http_proxy"]),
-      https_proxy: proxy_from_env(env, ["HTTPS_PROXY", "https_proxy"])
-    ]
-    |> Enum.reject(fn {_option, value} -> is_nil(value) end)
+    case no_proxy_list(env) do
+      :all ->
+        []
+
+      no_proxy ->
+        [proxy: ["HTTP_PROXY", "http_proxy"], https_proxy: ["HTTPS_PROXY", "https_proxy"]]
+        |> Enum.flat_map(fn {option, env_vars} ->
+          case proxy_from_env(env, env_vars) do
+            {:ok, env_var, proxy} ->
+              Logger.debug("Using #{env_var}: #{proxy.redacted_url}")
+              [{option, {{String.to_charlist(proxy.host), proxy.port}, no_proxy}}]
+
+            {:error, env_var, redacted_url} ->
+              Logger.warning("Ignoring #{env_var} as it is not a valid proxy URL: #{redacted_url}")
+              []
+
+            nil ->
+              []
+          end
+        end)
+    end
   end
 
+  @doc """
+  Returns the `:proxy_auth` HTTP option for a request to `url` when the proxy that serves its
+  scheme was configured with credentials (`https://user:password@proxy:3128`). `:httpc` only
+  sends them to the proxy (including in the `CONNECT` request for HTTPS), never to the server.
+  """
+  @spec proxy_auth_options(%{optional(String.t()) => String.t()}, String.t()) :: Keyword.t()
+  def proxy_auth_options(env, url) do
+    env_vars =
+      if String.starts_with?(url, "https:"),
+        do: ["HTTPS_PROXY", "https_proxy"],
+        else: ["HTTP_PROXY", "http_proxy"]
+
+    case proxy_from_env(env, env_vars) do
+      {:ok, _env_var, %{auth: {user, password}}} ->
+        [proxy_auth: {String.to_charlist(user), String.to_charlist(password)}]
+
+      _ ->
+        []
+    end
+  end
+
+  # The first non-empty variable wins, even when it is invalid, so that a broken upper case
+  # variable is reported rather than silently replaced by a lower case one
   defp proxy_from_env(env, env_vars) do
     Enum.find_value(env_vars, fn env_var ->
       case Map.get(env, env_var) do
@@ -126,19 +166,70 @@ defmodule OctoFetch.HTTP do
 
   defp parse_proxy(env_var, proxy_url) do
     # Support both `http://host:port` and the common shorthand `host:port`
-    uri =
-      if String.contains?(proxy_url, "://"),
-        do: URI.parse(proxy_url),
-        else: URI.parse("http://" <> proxy_url)
+    proxy_url = if String.contains?(proxy_url, "://"), do: proxy_url, else: "http://" <> proxy_url
+    redacted_url = redact_url(proxy_url)
 
-    case uri do
-      %URI{host: host, port: port} when is_binary(host) and host != "" and is_integer(port) ->
-        Logger.debug("Using #{env_var}: #{redact_url(URI.to_string(uri))}")
-        {{String.to_charlist(host), port}, []}
+    case URI.parse(proxy_url) do
+      %URI{host: host, port: port, userinfo: userinfo} when is_binary(host) and host != "" and is_integer(port) ->
+        {:ok, env_var, %{host: host, port: port, auth: parse_userinfo(userinfo), redacted_url: redacted_url}}
 
       _ ->
-        Logger.warning("Ignoring #{env_var} as it is not a valid proxy URL: #{redact_url(URI.to_string(uri))}")
-        nil
+        {:error, env_var, redacted_url}
+    end
+  end
+
+  defp parse_userinfo(nil), do: nil
+
+  defp parse_userinfo(userinfo) do
+    case String.split(userinfo, ":", parts: 2) do
+      [user, password] -> {URI.decode(user), URI.decode(password)}
+      [user] -> {URI.decode(user), ""}
+    end
+  end
+
+  # Translates NO_PROXY into the list format :httpc understands. :httpc matches `*.domain`
+  # entries as a suffix of the host, host names exactly and IP addresses as a prefix. Like curl,
+  # an entry such as `example.com` or `.example.com` covers the domain and all of its subdomains.
+  # CIDR ranges are not supported by :httpc and are skipped.
+  defp no_proxy_list(env) do
+    entries =
+      ["NO_PROXY", "no_proxy"]
+      |> Enum.find_value("", fn env_var ->
+        case Map.get(env, env_var) do
+          value when is_binary(value) and value != "" -> value
+          _ -> nil
+        end
+      end)
+      |> String.split(",")
+      |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
+      |> Enum.reject(&(&1 == ""))
+
+    if "*" in entries, do: :all, else: Enum.flat_map(entries, &no_proxy_entry/1)
+  end
+
+  defp no_proxy_entry(entry) do
+    host = entry |> strip_port() |> String.trim_leading("*") |> String.trim_leading(".")
+
+    cond do
+      host == "" or String.contains?(host, "/") ->
+        []
+
+      match?({:ok, _}, :inet.parse_address(String.to_charlist(host))) ->
+        [String.to_charlist(host)]
+
+      true ->
+        # `*..example.com` makes :httpc match the `.example.com` suffix, so that unrelated hosts
+        # such as `badexample.com` are not matched
+        [String.to_charlist(host), String.to_charlist("*.." <> host)]
+    end
+  end
+
+  defp strip_port("[" <> rest), do: rest |> String.split("]", parts: 2) |> hd()
+
+  defp strip_port(entry) do
+    case String.split(entry, ":") do
+      [host, _port] -> host
+      _ -> entry
     end
   end
 end

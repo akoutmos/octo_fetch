@@ -101,7 +101,7 @@ defmodule OctoFetch.ArchiveTest do
       assert_received {:post_write_hook, _}
       assert_received {:post_write_hook, _}
 
-      leftovers = Path.wildcard(Path.join(tmp_dir, "**/.*octo_fetch_tmp"), match_dot: true)
+      leftovers = Path.wildcard(Path.join(tmp_dir, "**/.octo_fetch-*.tmp"), match_dot: true)
       assert leftovers == []
     end
 
@@ -132,7 +132,44 @@ defmodule OctoFetch.ArchiveTest do
 
       assert log =~ "Failed to extract"
       assert File.dir?(Path.join(tmp_dir, "tool"))
-      assert Path.wildcard(Path.join(tmp_dir, ".*octo_fetch_tmp"), match_dot: true) == []
+      assert Path.wildcard(Path.join(tmp_dir, ".octo_fetch-*.tmp"), match_dot: true) == []
+    end
+  end
+
+  describe "write_files/3 file permissions and temporary files" do
+    @describetag :tmp_dir
+
+    @tag skip: match?({:win32, _}, :os.type()) && "POSIX permissions only"
+    test "keeps the permissions of a file that is being replaced", %{tmp_dir: tmp_dir} do
+      tool = Path.join(tmp_dir, "tool")
+      File.write!(tool, "old version")
+      File.chmod!(tool, 0o755)
+
+      assert {[^tool], []} = Archive.write_files([{"tool", "new version"}], tmp_dir, fn _ -> :ok end)
+      assert File.read!(tool) == "new version"
+      assert Bitwise.band(File.stat!(tool).mode, 0o777) == 0o755
+    end
+
+    @tag skip: match?({:win32, _}, :os.type()) && "POSIX permissions only"
+    test "never carries setuid or setgid bits over to new contents", %{tmp_dir: tmp_dir} do
+      tool = Path.join(tmp_dir, "tool")
+      File.write!(tool, "old version")
+      File.chmod!(tool, 0o6755)
+
+      assert {[^tool], []} = Archive.write_files([{"tool", "new version"}], tmp_dir, fn _ -> :ok end)
+      assert Bitwise.band(File.stat!(tool).mode, 0o7777) == 0o755
+    end
+
+    test "temporary files never contain the name of the file being written", %{tmp_dir: tmp_dir} do
+      # Downloaders detect finished downloads by file name, so a temporary file left behind by a
+      # crash must not match patterns such as ~r/grafana-agent-linux-amd64/
+      path = Path.join(tmp_dir, "grafana-agent-linux-amd64")
+      temp_path = Archive.temp_path(path)
+
+      assert Path.dirname(temp_path) == tmp_dir
+      assert String.starts_with?(Path.basename(temp_path), ".octo_fetch-")
+      refute temp_path =~ "grafana-agent"
+      refute temp_path == Archive.temp_path(path)
     end
   end
 

@@ -29,6 +29,7 @@
 - [Level Up Your Elixir Skills!](#level-up-your-elixir-skills)
 - [Setting Up OctoFetch](#setting-up-octofetch)
 - [Security](#security)
+- [Proxies](#proxies)
 - [Attribution](#attribution)
 
 ## Installation
@@ -139,6 +140,13 @@ $ curl -sSL -o litestream.tar.gz https://github.com/benbjohnson/litestream/relea
 $ shasum -a 256 litestream.tar.gz
 806e1cca4a2a105a36f219a4c212a220569d50a8f13f45f38ebe49e6699ab99f  litestream.tar.gz
 ```
+
+## Proxies
+
+Downloads go through the proxy in the `HTTPS_PROXY` (or `https_proxy`) environment variable when it is set. Credentials
+in the proxy URL (`http://user:password@proxy.example.com:3128`) are sent to the proxy, never to GitHub, and are never
+logged. Hosts listed in `NO_PROXY` (or `no_proxy`) bypass the proxy, where `example.com` and `.example.com` both cover
+the domain and its subdomains and `*` disables the proxy entirely. CIDR ranges in `NO_PROXY` are not supported.
 
 ## Attribution
 
