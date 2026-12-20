@@ -39,7 +39,7 @@
 ```elixir
 def deps do
   [
-    {:octo_fetch, "~> 0.5.0"}
+    {:octo_fetch, "~> 0.6.0"}
   ]
 end
 ```
