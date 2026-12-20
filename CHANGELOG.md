@@ -25,6 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI hardening: least-privilege `GITHUB_TOKEN` permissions, actions pinned to commit SHAs, Dependabot updates,
   and a `SECURITY.md` with vulnerability reporting instructions.
 
+### Fixed
+
+- Downloads no longer fail with `{:header_too_long, {:max, 10240}}` on Erlang/OTP versions whose `:httpc` limits
+  response headers to 10 KB by default (OTP 27.3.4.17+, 28.5.0.6+, 29.0.6+ and Linux distribution builds with the
+  backported fix), as GitHub's release redirects can exceed that. The higher `:max_header_size` limit is only
+  requested after `:httpc` reports the limit, so OTP versions without it don't log
+  `Invalid option {max_header_size,65536} ignored`.
+
 ### Added
 
 - `:connect_timeout` and `:download_timeout` options (previously requests could hang indefinitely).
@@ -32,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Requires Elixir 1.15 or later.
+- Requires Elixir 1.19 or later.
 - Files are written to a temporary file and renamed into place, so an interrupted download never leaves a truncated
   binary behind under its final name.
 - SHA256 checksums are compared case-insensitively.

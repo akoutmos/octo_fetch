@@ -77,6 +77,27 @@ defmodule OctoFetch.HTTPTest do
   end
 
   describe "get/2" do
+    test "follows redirects with large response headers without logging invalid httpc options" do
+      body = "a downloaded binary"
+
+      # Like GitHub, redirect to the asset host with a large set of response headers (> 10 KB)
+      port =
+        start_http_server(fn
+          "/tool" ->
+            [
+              "HTTP/1.1 302 Found\r\nLocation: /assets/tool\r\nX-Padding: ",
+              String.duplicate("x", 20_000),
+              "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ]
+
+          "/assets/tool" ->
+            ["HTTP/1.1 200 OK\r\nContent-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n", body]
+        end)
+
+      log = capture_log(fn -> assert {:ok, ^body} = HTTP.get("http://127.0.0.1:#{port}/tool") end)
+      refute log =~ "Invalid option"
+    end
+
     test "returns an error for requests that fail before getting a response" do
       assert {:error, "Failed to download https://exa mple.com/tool: :invalid_uri"} =
                HTTP.get("https://exa mple.com/tool")
@@ -86,6 +107,37 @@ defmodule OctoFetch.HTTPTest do
     test "returns an error for non-200 responses" do
       url = "https://github.com/benbjohnson/litestream/releases/download/v0.3.9/does-not-exist.tar.gz"
       assert HTTP.get(url) == {:error, "Failed to download #{url}: HTTP status 404"}
+    end
+  end
+
+  # A minimal HTTP/1.1 server that answers every request with `respond.(path)` and closes the
+  # connection. Returns the port it listens on.
+  defp start_http_server(respond) do
+    {:ok, listen_socket} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(listen_socket)
+
+    server = spawn_link(fn -> accept_loop(listen_socket, respond) end)
+    :ok = :gen_tcp.controlling_process(listen_socket, server)
+    on_exit(fn -> Process.exit(server, :kill) end)
+
+    port
+  end
+
+  defp accept_loop(listen_socket, respond) do
+    {:ok, socket} = :gen_tcp.accept(listen_socket)
+    {:ok, request} = read_request(socket, "")
+    [_method, path | _] = String.split(request, " ", parts: 3)
+
+    :ok = :gen_tcp.send(socket, respond.(path))
+    :gen_tcp.close(socket)
+    accept_loop(listen_socket, respond)
+  end
+
+  defp read_request(socket, acc) do
+    if String.contains?(acc, "\r\n\r\n") do
+      {:ok, acc}
+    else
+      with {:ok, data} <- :gen_tcp.recv(socket, 0, 5_000), do: read_request(socket, acc <> data)
     end
   end
 end

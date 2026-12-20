@@ -13,6 +13,9 @@ defmodule OctoFetch.HTTP do
   @default_connect_timeout :timer.seconds(30)
   @default_download_timeout :timer.minutes(10)
 
+  # Response header limit to request from httpc versions that enforce one (see request/3)
+  @max_header_size 65_536
+
   @doc """
   Performs a GET request against the provided HTTPS URL and returns the response body.
 
@@ -35,9 +38,9 @@ defmodule OctoFetch.HTTP do
       ssl: ssl_options()
     ]
 
-    options = [body_format: :binary, max_header_size: 65_536]
+    options = [body_format: :binary]
 
-    case :httpc.request(:get, {url, []}, http_options, options, @httpc_profile) do
+    case request(url, http_options, options) do
       {:ok, {{_, 200, _}, _headers, body}} ->
         {:ok, body}
 
@@ -46,6 +49,23 @@ defmodule OctoFetch.HTTP do
 
       {:error, reason} ->
         {:error, "Failed to download #{redact_url(url)}: #{inspect(reason)}"}
+    end
+  end
+
+  # Recent httpc versions reject responses with more than 10 KB of headers (OTP 27.3.4.17+,
+  # 28.5.0.6+ and 29.0.6+, plus Linux distribution builds that backported the fix), and GitHub's
+  # release redirects can exceed that. Those versions accept a :max_header_size request option to
+  # raise the limit, but older versions have no limit and log "Invalid option ... ignored" for it.
+  # The OTP/inets version can't be used to tell them apart since distributions backport the limit
+  # without changing it, so the higher limit is only requested once httpc has reported that it
+  # enforces one.
+  defp request(url, http_options, options) do
+    case :httpc.request(:get, {url, []}, http_options, options, @httpc_profile) do
+      {:error, {:header_too_long, _limit}} ->
+        :httpc.request(:get, {url, []}, http_options, [{:max_header_size, @max_header_size} | options], @httpc_profile)
+
+      result ->
+        result
     end
   end
 
@@ -58,7 +78,8 @@ defmodule OctoFetch.HTTP do
       customize_hostname_check: [
         match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
       ],
-      versions: protocol_versions()
+      # Elixir 1.19 requires OTP 26+, which always supports TLS 1.3
+      versions: [:"tlsv1.2", :"tlsv1.3"]
     ]
   end
 
@@ -119,13 +140,5 @@ defmodule OctoFetch.HTTP do
         Logger.warning("Ignoring #{env_var} as it is not a valid proxy URL: #{redact_url(URI.to_string(uri))}")
         nil
     end
-  end
-
-  defp protocol_versions do
-    if otp_version() < 25, do: [:"tlsv1.2"], else: [:"tlsv1.2", :"tlsv1.3"]
-  end
-
-  defp otp_version do
-    :erlang.system_info(:otp_release) |> List.to_integer()
   end
 end
