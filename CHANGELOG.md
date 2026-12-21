@@ -7,31 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `mix octo_fetch.checksums` task, which downloads the artifacts of a new version and prints the `:download_versions`
-  entry to pin them. With `--checksums-file` every checksum is verified against the checksums file the project
-  publishes with the release (both `sha256sum` style and name-first formats are supported).
-
-### Changed
-
-- Downloads are streamed to disk, in a private staging directory inside the output directory, instead of being held
-  in memory along with their extracted contents. Memory use no longer grows with the size of the artifact.
-- The documentation now spells out that only file contents are taken from archives: files get default permissions
-  (nothing is made executable), symbolic links and other special entries are skipped, and every regular file is
-  written. Downloaders set permissions and delete unneeded files in `post_write_hook/1`. This matches how 0.6.0
-  already behaved.
-- CI also runs the tests on Windows and on Erlang/OTP 26.
+## [0.6.0] - 2026-12-20
 
 ### Security
 
 - Archives that contain the same name more than once are rejected, as a link and a regular file with the same name
   could otherwise both be extracted.
-
-## [0.6.0] - 2026-12-20
-
-### Security
-
 - Archive entries with absolute paths or `..` segments are now rejected before anything is written. Previously a
   `.tar.gz` entry such as `../file` would be written outside of the output directory.
 - Only `https://` download URLs are accepted (relevant if `base_url/2` is overridden).
@@ -58,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mix octo_fetch.checksums` task, which downloads the artifacts of a new version and prints the `:download_versions`
+  entry to pin them. With `--checksums-file` every checksum is verified against the checksums file the project
+  publishes with the release (both `sha256sum` style and name-first formats are supported).
 - `mix octo_fetch.download` task for downloading an artifact for a given version and platform ahead of time, for
   example while building a Docker image, so that applications don't need to download it at boot.
 - `:connect_timeout` and `:download_timeout` options (previously requests could hang indefinitely).
@@ -67,6 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Downloads are streamed to disk, in a private staging directory inside the output directory, instead of being held
+  in memory along with their extracted contents. Memory use no longer grows with the size of the artifact.
+- The documentation now spells out that only file contents are taken from archives: files get default permissions
+  (nothing is made executable), symbolic links and other special entries are skipped, and every regular file is
+  written. Downloaders set permissions and delete unneeded files in `post_write_hook/1`. This matches how 0.6.0
+  already behaved.
+- CI also runs the tests on Windows and on Erlang/OTP 26.
 - Requires Elixir 1.19 or later.
 - Files are written to a temporary file and renamed into place, so an interrupted download never leaves a truncated
   binary behind under its final name. Replaced files keep their permissions, as before.
