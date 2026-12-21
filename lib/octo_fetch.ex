@@ -64,9 +64,14 @@ defmodule OctoFetch do
     verified before anything is extracted or written to disk, so a release asset that was
     swapped out upstream after you pinned it will be rejected.
   - Downloads are only performed over HTTPS with peer and hostname verification enabled.
-  - Archive entries with absolute paths or `..` segments cause the whole artifact to be rejected.
-  - Files are written to a temporary file and renamed into place so that a partially written
-    binary is never left behind under its final name.
+  - Archive entries with absolute paths or `..` segments, or names that appear more than once,
+    cause the whole artifact to be rejected.
+  - Only regular files are extracted, and no permissions are taken from archives: symbolic
+    links are never created and nothing is made executable unless your
+    `c:OctoFetch.Downloader.post_write_hook/1` does it (see its documentation).
+  - Artifacts are streamed to disk in a private staging directory inside the output directory
+    rather than held in memory, and finished files are renamed into place so that a partially
+    written binary is never left behind under its final name.
   - `:github_repo` and `:download_versions` can only be set via `use OctoFetch`, and cannot be
     overridden when calling `download/2` at runtime.
   """
@@ -74,6 +79,7 @@ defmodule OctoFetch do
   require Logger
 
   alias OctoFetch.Archive
+  alias OctoFetch.Checksum
   alias OctoFetch.HTTP
   alias OctoFetch.Platform
 
@@ -208,13 +214,8 @@ defmodule OctoFetch do
          {:ok, full_download_url} <-
            generate_download_url(downloader_module, github_repo, version, artifact_name),
          :cont <- run_pre_download_hook(downloader_module, artifact_name, output_dir),
-         {:ok, artifact_contents} <- download_artifact(full_download_url, opts),
-         :ok <- verify_artifact_checksum(artifact_contents, sha_checksum, full_download_url),
-         {:ok, archive_entries} <- Archive.extract(artifact_contents, artifact_name),
-         {:ok, files_to_write} <- Archive.validate_entries(archive_entries) do
-      {successful_files, failed_files} =
-        Archive.write_files(files_to_write, output_dir, &downloader_module.post_write_hook/1)
-
+         {:ok, successful_files, failed_files} <-
+           fetch_and_write(downloader_module, output_dir, artifact_name, sha_checksum, full_download_url, opts) do
       {:ok, successful_files, failed_files}
     else
       {:error, reason} ->
@@ -316,24 +317,43 @@ defmodule OctoFetch do
     end
   end
 
-  defp download_artifact(download_url, opts) do
+  # The artifact is streamed into a private staging directory inside the output directory, so
+  # that neither it nor its extracted contents are ever held in memory, and so that the finished
+  # files can be renamed into place. The staging directory is always removed afterwards.
+  defp fetch_and_write(downloader_module, output_dir, artifact_name, sha_checksum, download_url, opts) do
+    with {:ok, staging_dir} <- Archive.create_staging_dir(output_dir) do
+      try do
+        artifact_path = Path.join(staging_dir, "artifact")
+
+        with :ok <- download_artifact(download_url, artifact_path, opts),
+             :ok <- verify_artifact_checksum(artifact_path, sha_checksum, download_url),
+             {:ok, files_to_write} <- Archive.extract(artifact_path, artifact_name, Path.join(staging_dir, "extracted")) do
+          {successful_files, failed_files} =
+            Archive.write_files(files_to_write, output_dir, &downloader_module.post_write_hook/1)
+
+          {:ok, successful_files, failed_files}
+        end
+      after
+        _ = File.rm_rf(staging_dir)
+      end
+    end
+  end
+
+  defp download_artifact(download_url, artifact_path, opts) do
     github_repo = Keyword.fetch!(opts, :github_repo)
 
     Logger.info("Downloading #{github_repo} from #{HTTP.redact_url(download_url)}")
 
-    HTTP.get(download_url, opts)
+    HTTP.download(download_url, artifact_path, opts)
   end
 
-  defp verify_artifact_checksum(artifact_contents, known_sha_checksum, download_url) do
-    computed_sha =
-      :sha256
-      |> :crypto.hash(artifact_contents)
-      |> Base.encode16(case: :lower)
-
-    if String.downcase(known_sha_checksum) == computed_sha do
-      :ok
-    else
-      {:error, "Invalid SHA256 value computed for #{HTTP.redact_url(download_url)}"}
+  defp verify_artifact_checksum(artifact_path, known_sha_checksum, download_url) do
+    with {:ok, computed_sha} <- Checksum.sha256_file(artifact_path) do
+      if String.downcase(known_sha_checksum) == computed_sha do
+        :ok
+      else
+        {:error, "Invalid SHA256 value computed for #{HTTP.redact_url(download_url)}"}
+      end
     end
   end
 
@@ -362,6 +382,12 @@ defmodule OctoFetch do
       _ when is_binary(requested_version) -> {:error, "#{requested_version} is not a supported version"}
       _ -> {:error, "#{inspect(requested_version)} is not a supported version"}
     end
+  end
+
+  @doc false
+  # Also used by `mix octo_fetch.checksums`
+  def download_url(downloader_module, github_repo, version, artifact_name) do
+    generate_download_url(downloader_module, github_repo, version, artifact_name)
   end
 
   defp generate_download_url(downloader_module, github_repo, version, artifact_name) do

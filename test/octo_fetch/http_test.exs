@@ -120,6 +120,49 @@ defmodule OctoFetch.HTTPTest do
     assert is_function(ssl_options[:customize_hostname_check][:match_fun])
   end
 
+  describe "download/3" do
+    @describetag :tmp_dir
+
+    test "streams the response body to a file, following redirects with large headers", %{tmp_dir: tmp_dir} do
+      body = :crypto.strong_rand_bytes(3_000_000)
+
+      # Like GitHub, redirect to the asset host with a large set of response headers (> 10 KB).
+      # On OTP versions that enforce a header limit this also exercises the retry, which must
+      # start from an empty file since httpc appends to the file it streams to.
+      port =
+        start_http_server(fn
+          "/tool" ->
+            [
+              "HTTP/1.1 302 Found\r\nLocation: /assets/tool\r\nX-Padding: ",
+              String.duplicate("x", 20_000),
+              "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ]
+
+          "/assets/tool" ->
+            ["HTTP/1.1 200 OK\r\nContent-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n", body]
+        end)
+
+      path = Path.join(tmp_dir, "artifact")
+
+      log = capture_log(fn -> assert :ok = HTTP.download("http://127.0.0.1:#{port}/tool", path) end)
+
+      assert File.read!(path) == body
+      refute log =~ "Invalid option"
+    end
+
+    test "returns an error for responses other than 200 without creating the file", %{tmp_dir: tmp_dir} do
+      port =
+        start_http_server(fn _path -> "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" end)
+
+      path = Path.join(tmp_dir, "artifact")
+
+      assert HTTP.download("http://127.0.0.1:#{port}/tool", path) ==
+               {:error, "Failed to download http://127.0.0.1:#{port}/tool: HTTP status 404"}
+
+      refute File.exists?(path)
+    end
+  end
+
   describe "get/2" do
     test "follows redirects with large response headers without logging invalid httpc options" do
       body = "a downloaded binary"
@@ -140,6 +183,14 @@ defmodule OctoFetch.HTTPTest do
 
       log = capture_log(fn -> assert {:ok, ^body} = HTTP.get("http://127.0.0.1:#{port}/tool") end)
       refute log =~ "Invalid option"
+    end
+
+    test "returns an error for responses other than 200" do
+      port =
+        start_http_server(fn _path -> "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" end)
+
+      assert HTTP.get("http://127.0.0.1:#{port}/tool") ==
+               {:error, "Failed to download http://127.0.0.1:#{port}/tool: HTTP status 404"}
     end
 
     test "returns an error for requests that fail before getting a response" do

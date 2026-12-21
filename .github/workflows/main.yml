@@ -58,21 +58,30 @@ jobs:
         run: mix dialyzer
 
   unit_test:
-    name: Tests (Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }})
-    runs-on: ubuntu-24.04
+    name: Tests (${{ matrix.os }}, Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
 
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Oldest supported versions
-          - elixir: "1.19"
+          # Oldest supported versions (Elixir 1.19 supports OTP 26 to 28)
+          - os: ubuntu-24.04
+            elixir: "1.19"
+            otp: "26"
+          - os: ubuntu-24.04
+            elixir: "1.19"
             otp: "27"
           # Latest versions (coverage is reported from this one)
-          - elixir: "1.20"
+          - os: ubuntu-24.04
+            elixir: "1.20"
             otp: "29"
             coverage: true
+          # Windows, where platform detection, paths and file renames work differently
+          - os: windows-2025
+            elixir: "1.20"
+            otp: "29"
 
     env:
       MIX_ENV: test

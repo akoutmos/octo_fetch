@@ -53,6 +53,34 @@ defmodule OctoFetch.Downloader do
   This callback is invoked whenever a file is written to the filesystem as
   a result of the download. This callback may be invoked several times
   if the download was an archive file and contained multiple files.
+
+  OctoFetch deliberately never carries anything over from an archive except file contents,
+  so that every permission a downloaded file ends up with was granted explicitly here:
+
+  - Files are written with the same permissions as any other newly created file (based on
+    the umask), whatever permissions they had in the archive. In particular, executables are
+    **not** executable until you make them so. A file that replaces an existing one keeps the
+    permissions of the file it replaces.
+  - Only regular files are extracted. Symbolic links, hard links and devices in an archive are
+    skipped. (Zip archives store symbolic links in a way the BEAM cannot tell apart from regular
+    files, so a link in a zip archive is written as a small file containing the link's target.)
+  - Every regular file in an archive is written, including ones you may not need, such as
+    READMEs, licenses and configuration examples.
+
+  Use this callback to set the permissions you need and to delete the files you don't:
+
+  ```elixir
+  @impl true
+  def post_write_hook(file) do
+    if Path.basename(file) in ["litestream", "litestream.exe"] do
+      File.chmod!(file, 0o755)
+    else
+      File.rm!(file)
+    end
+
+    :ok
+  end
+  ```
   """
   @callback post_write_hook(file :: String.t()) :: :ok
 
