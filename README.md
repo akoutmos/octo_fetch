@@ -217,6 +217,5 @@ the domain and its subdomains and `*` disables the proxy entirely. CIDR ranges i
 It wouldn't be right to not include somewhere in this project a "thank you" to the various projects and people that
 helped make this possible:
 
-- The logo for the project is an edited version of an SVG image from the [unDraw project](https://undraw.co/)
 - The work done in [Phoenix Tailwind](https://github.com/phoenixframework/tailwind) served as a baseline for how to
   structure this library.
